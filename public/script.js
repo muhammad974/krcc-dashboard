@@ -8,7 +8,7 @@ const dd=n=>{const d=new Date();d.setDate(d.getDate()-n);return ymd(d)};
 const uid=p=>p+Date.now().toString(36)+Math.random().toString(36).slice(2,5);
 const toast=(m,e)=>{const t=h('div',{class:'toast'+(e?' err':'')},m);$('#toasts').append(t);setTimeout(()=>t.remove(),3200)};
 /* ---------- Storage adapter: replace Api with REST calls to integrate a backend ---------- */
-const SRV={on:false,ready:false,snap:null,t:0,busy:0,dirty:0},COLS=['leads','services','projects','testimonials'],KVS=['company','settings','activity'];
+const SRV={on:false,ready:false,snap:null,t:0,busy:0,dirty:0,status:null},COLS=['leads','services','projects','testimonials'],KVS=['company','settings','activity'];
 const KEY='krcc_dash_v2';
 const Api={load(){try{const d=JSON.parse(localStorage.getItem(KEY));return d&&d.v===1?d:null}catch{return null}},
 save(d){if(SRV.on){if(SRV.ready){clearTimeout(SRV.t);SRV.t=setTimeout(syncNow,350)}return true}try{localStorage.setItem(KEY,JSON.stringify(d));return true}catch(e){toast('Could not save: '+(e.name==='QuotaExceededError'?'browser storage is full':'storage unavailable'),1);return false}}};
@@ -154,9 +154,9 @@ h('button',{class:'btn o',onclick:()=>{const i=h('input',{type:'file',accept:'.j
 h('button',{class:'btn o',onclick:exportCSV},'Download leads CSV'),
 h('button',{class:'btn d',onclick:()=>confirmDlg('Restore the starting data? ALL leads and edits will be erased. Download a backup first.',()=>{D=seed();commit();applyPrefs();toast('Starting data restored.')})},'Restore starting data'),
 h('button',{class:'btn d',onclick:()=>confirmDlg('Clear ALL local data (empty dashboard)?',()=>{const s=D.settings;D={...seed(),leads:[],services:[],projects:[],testimonials:[],activity:[],settings:s};commit('Local data cleared');toast('All records cleared.')})},'Clear all data'))));
-const IR=[['Authentication',SRV.on?'Connected (server login)':'Not Connected'],['Database',SRV.on?'Connected (Supabase)':'Not Connected'],['Website contact form',SRV.on?'Ready: POST /api/public/leads':'Not Connected'],['Live content publishing','Not Connected'],['Cloud image storage','Not Connected'],['Email notifications','Not Connected'],['Backup & recovery','Manual (Excel / JSON download)']];
+const IR=[['Authentication',SRV.on?'Connected (server login)':'Not Connected'],['Database',SRV.on?'Connected (Supabase)':'Not Connected'],['Website contact form',SRV.on?'Ready: POST /api/public/leads':'Not Connected'],['Live content publishing',!SRV.on?'Not Connected':!SRV.status?'Checking…':SRV.status.site?'Connected (Website editor)':'Not ready: run the latest supabase/schema.sql'],['Cloud image storage',!SRV.on?'Not Connected':!SRV.status?'Checking…':SRV.status.storage?'Connected (Supabase Storage)':'Not ready: run the latest supabase/schema.sql'],['Email notifications','Not Connected'],['Backup & recovery','Manual (Excel / JSON download)']];
 const t=h('table',{},h('tbody',{},IR.map(([a,b])=>h('tr',{},h('td',{},a),h('td',{},b)))));
-root.append(h('div',{class:'card'},h('h3',{style:'margin-top:0'},'Integration readiness'),t,h('p',{class:'note'},(SRV.on?'Data is saved on your server.':'Data is saved in this browser only until a backend is connected.')+' Nothing here changes your live website.')));return root}
+root.append(h('div',{class:'card'},h('h3',{style:'margin-top:0'},'Integration readiness'),t,h('p',{class:'note'},(SRV.on?'Data is saved on your server. Website content is changed from the Website editor page.':'Data is saved in this browser only until a backend is connected.'))));return root}
 const VIEWS={overview:['Overview',overview],leads:['Lead management',()=>listView('leads')],site:['Website editor',()=>window.SiteEditor?window.SiteEditor.view():h('div',{class:'card'},'Loading…')],services:['Services',()=>listView('services')],projects:['Projects',()=>listView('projects')],testimonials:['Testimonials',()=>listView('testimonials')],company:['Company information',company],settings:['Settings',settings]};
 let cur='overview';
 function go(k){cur=k;fresh=true;document.body.classList.remove('open');render()}
@@ -234,7 +234,7 @@ if(!up.length&&!del.length&&!Object.keys(kv).length)return;SRV.busy=1;let r;try{
 if(r.ok){up.forEach(u=>SRV.snap[u.col][u.rec.id]=cur[u.col][u.rec.id]);del.forEach(x=>delete SRV.snap[x.col][x.id]);Object.keys(kv).forEach(k=>SRV.snap.kv[k]=cur.kv[k]);setConn('ok')}
 else{setConn('err');if(r.status===401){toast('Your session expired. Please sign in again.',1);SRV.ready=false;showLogin();return}if(r.status>=400&&r.status<500&&r.status!==429){toast('Server rejected the change ('+((r.j&&r.j.error)||r.status)+'). Please reload the page.',1)}else{toast('Could not save to the server. Retrying…',1);setTimeout(syncNow,5000)}}
 if(SRV.dirty){SRV.dirty=0;setTimeout(syncNow,300)}}
-async function loadServer(){const r=await srvFetch('/api/data');if(!r.ok)throw new Error('Could not load data from the server.');const d=r.j,base=seed();
+async function loadServer(){const r=await srvFetch('/api/data');if(!r.ok)throw new Error('Could not load data from the server.');srvFetch('/api/status').then(x=>{SRV.status=x.ok&&x.j?x.j:{site:false,storage:false};if(cur==='settings')render()}).catch(()=>{SRV.status={site:false,storage:false}});const d=r.j,base=seed();
 if(d.empty){const loc=Api.load();D=loc||base;SRV.snap={kv:{},leads:{},services:{},projects:{},testimonials:{}};SRV.ready=true;await syncNow();if(loc&&(loc.leads.length||loc.projects.length))toast('Your existing browser data was moved to the server.')}
 else{D={v:1,leads:d.leads,services:d.services,projects:d.projects,testimonials:d.testimonials,company:d.company||base.company,activity:d.activity||[],settings:d.settings||base.settings};SRV.snap=snapOf(D);SRV.ready=true}
 LANG=D.settings.lang==='ar'?'ar':'en';applyPrefs();applyLang();setConn('ok')}

@@ -29,17 +29,24 @@ const BUCKET = 'site-media';
 
 const missing = () => [
   !/^https?:\/\//.test(SURL) ? 'SUPABASE_URL' : '',
-  !SKEY ? 'SUPABASE_SERVICE_KEY' : '',
+  !SKEY ? 'SUPABASE_SERVICE_KEY' : wrongKey(),
   SECRET.length < 32 ? 'SESSION_SECRET (32+ characters)' : '',
   !AEMAIL ? 'ADMIN_EMAIL' : '',
   APW.length < 10 ? 'ADMIN_PASSWORD (10+ characters)' : ''
 ].filter(Boolean);
 
-// ---- Supabase (server-side only, uses the secret service_role key) ----
+// ---- Supabase (server-side only, uses the SECRET key: new "sb_secret_..." or legacy "service_role") ----
+// New secret keys are not JWTs, so they go only in the apikey header; the legacy service_role JWT also goes in Authorization.
+const sbHeaders = extra => ({ apikey: SKEY, ...(/^sb_secret_/.test(SKEY) ? {} : { Authorization: 'Bearer ' + SKEY }), ...extra });
+const wrongKey = () => {
+  if (/^sb_publishable_/.test(SKEY)) return 'SUPABASE_SERVICE_KEY (this is the publishable key; use the SECRET key)';
+  try { if (SKEY.split('.').length === 3 && JSON.parse(Buffer.from(SKEY.split('.')[1], 'base64url').toString()).role === 'anon') return 'SUPABASE_SERVICE_KEY (this is the anon key; use the service_role key)'; } catch { /* not a JWT */ }
+  return '';
+};
 async function rpc(fn, args) {
   const r = await fetch(SURL + '/rest/v1/rpc/' + fn, {
     method: 'POST',
-    headers: { apikey: SKEY, Authorization: 'Bearer ' + SKEY, 'Content-Type': 'application/json' },
+    headers: sbHeaders({ 'Content-Type': 'application/json' }),
     body: JSON.stringify(args || {})
   });
   const t = await r.text();
@@ -60,7 +67,7 @@ async function storeFile(buf, type, ext) {
   const name = Date.now().toString(36) + '-' + crypto.randomBytes(5).toString('hex') + '.' + ext;
   const r = await fetch(SURL + '/storage/v1/object/' + BUCKET + '/' + name, {
     method: 'POST',
-    headers: { apikey: SKEY, Authorization: 'Bearer ' + SKEY, 'Content-Type': type, 'Cache-Control': 'max-age=31536000' },
+    headers: sbHeaders({ 'Content-Type': type, 'Cache-Control': 'max-age=31536000' }),
     body: buf
   });
   if (!r.ok) { console.error('Storage error', r.status, (await r.text()).slice(0, 300)); throw bad('Upload failed (' + r.status + '). Did you run the new SQL from schema.sql (it creates the site-media bucket)?', 502); }
@@ -159,6 +166,13 @@ async function api(req, res, p) {
   const sess = readTok(cookie(req, 'krcc_sid'));
   if (!sess) return send(res, 401, { error: 'Not signed in' });
   if (p === '/api/me') return send(res, 200, { email: sess.e });
+
+  if (p === '/api/status' && req.method === 'GET') { // real check of what is set up, shown in Settings > Integration readiness
+    const out = { db: true, site: false, storage: false };
+    try { await rpc('krcc_site_get'); out.site = true; } catch { /* run the latest schema.sql */ }
+    try { out.storage = (await fetch(SURL + '/storage/v1/bucket/' + BUCKET, { headers: sbHeaders() })).ok; } catch { /* storage not reachable */ }
+    return send(res, 200, out);
+  }
 
   if (p === '/api/data' && req.method === 'GET') {
     const a = (await rpc('krcc_get_all')) || {};
