@@ -1,0 +1,9 @@
+{
+  "name": "krcc-dashboard",
+  "version": "2.0.0",
+  "private": true,
+  "description": "KRCC admin dashboard: Node.js server + Supabase database (no npm dependencies)",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "engines": { "node": ">=18" }
+}
